@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Yarn Jumper</title>
+<style>
+  body {
+    margin: 0;
+    background: #ffe4e1;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 100vh;
+    font-family: system-ui, Arial, sans-serif;
+  }
+
+  #game {
+    width: 400px;
+    height: 600px;
+    position: relative;
+    overflow: hidden;
+    border: 3px solid #333;
+    background: #ffc0cb;
+  }
+
+  #score {
+    position: absolute;
+    top: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 24px;
+    color: #fff;
+    text-shadow: 0 0 5px #000;
+    z-index: 10;
+  }
+
+  #message {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%,-50%);
+    background: rgba(0,0,0,0.45);
+    color: #fff;
+    padding: 14px 22px;
+    border-radius: 10px;
+    font-size: 18px;
+    pointer-events: none;
+    z-index: 10;
+    text-align: center;
+  }
+
+  .vis {
+    position: absolute;
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<div id="game">
+  <!-- Yarn ball (masked strands) -->
+  <svg id="ball" class="vis" width="60" height="60" viewBox="0 0 60 60">
+    <defs>
+      <mask id="ballMask">
+        <rect x="0" y="0" width="60" height="60" fill="black"/>
+        <circle cx="30" cy="30" r="28" fill="white"/>
+      </mask>
+      <radialGradient id="ballShade" cx="30" cy="24" r="30" gradientUnits="userSpaceOnUse">
+        <stop offset="0" stop-color="#9fd5f3"/>
+        <stop offset="1" stop-color="#5fb0de"/>
+      </radialGradient>
+    </defs>
+    <circle cx="30" cy="30" r="28" fill="url(#ballShade)" stroke="#2f6e9e" stroke-width="2"/>
+    <g mask="url(#ballMask)" stroke="#2f6e9e" stroke-width="2" fill="none" opacity="0.96">
+      <path d="M10 26 C 22 16, 38 16, 50 26"/>
+      <path d="M12 34 C 24 24, 36 24, 48 34"/>
+      <path d="M14 42 C 26 32, 34 32, 46 42"/>
+      <path d="M16 20 C 28 15, 32 15, 44 20"/>
+      <path d="M18 48 C 28 40, 32 40, 42 48"/>
+    </g>
+  </svg>
+
+  <div id="score">0</div>
+  <div id="message">Click or tap to start</div>
+</div>
+
+<script>
+  // DOM
+  const game = document.getElementById('game');
+  const ballVis = document.getElementById('ball');
+  const scoreEl = document.getElementById('score');
+  const msgEl = document.getElementById('message');
+
+  // World
+  const WORLD_W = 400;
+  const WORLD_H = 600;
+
+  // Ball
+  const BALL_W = 60;
+  const BALL_H = 60;
+  const BALL_X = 80;
+  let ballY = 250;
+  let velocity = 0;
+  const GRAVITY = 0.55;
+  const FLAP_POWER = -9;
+
+  // Needles (obstacles)
+  const NEEDLE_W = 90;       // visual width + collision column width
+  const NEEDLE_SPEED = 2.6;
+  let GAP = 190;             // vertical gap size
+  let SPAWN_FRAMES = 150;    // frames between spawns
+
+  // State
+  let needles = [];          // { x, topH, botH, passed, visTop, visBottom }
+  let spawnTimer = 0;
+  let score = 0;
+  let running = false;
+
+  // Place ball visually
+  function placeBall() {
+    ballVis.style.left = BALL_X + 'px';
+    ballVis.style.top  = ballY + 'px';
+  }
+
+  function resetGame() {
+    // Remove needles
+    for (const n of needles) {
+      n.visTop.remove();
+      n.visBottom.remove();
+    }
+    needles = [];
+    spawnTimer = 0;
+
+    // Reset physics
+    ballY = 250;
+    velocity = 0;
+
+    // UI
+    score = 0;
+    scoreEl.textContent = score;
+    msgEl.textContent = 'Click or tap to start';
+    msgEl.style.display = 'block';
+
+    running = false;
+    placeBall();
+  }
+
+  function startGame() {
+    running = true;
+    msgEl.style.display = 'none';
+  }
+
+  function flap() {
+    velocity = FLAP_POWER;
+  }
+
+  // Knitting needle SVG:
+  // Long shaft with a tapered pointed tip facing the gap.
+  // orientation: 'top' (tip points down) or 'bottom' (tip points up).
+  function makeNeedleSVG(height, orientation) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
+    svg.classList.add('vis');
+    svg.setAttribute('width', NEEDLE_W);
+    svg.setAttribute('height', height);
+    svg.style.left = WORLD_W + 'px';
+    if (orientation === 'top') svg.style.top = '0px'; else svg.style.bottom = '0px';
+
+    const color = '#8a8a8a'; // metallic grey
+
+    // Shaft
+    const shaft = document.createElementNS('http://www.w3.org/2000/svg','rect');
+    shaft.setAttribute('x', 30);
+    shaft.setAttribute('y', 0);
+    shaft.setAttribute('width', 20);
+    shaft.setAttribute('height', height);
+    shaft.setAttribute('fill', color);
+
+    // Tapered tip (triangle) pointing into the gap
+    const tip = document.createElementNS('http://www.w3.org/2000/svg','path');
+    if (orientation === 'top') {
+      // Tip points downward from bottom edge of top needle
+      tip.setAttribute('d', `M 30 ${height} L 50 ${height} L 40 ${height+22} Z`);
+    } else {
+      // Tip points upward from top edge of bottom needle
+      tip.setAttribute('d', `M 30 0 L 50 0 L 40 -22 Z`);
+    }
+    tip.setAttribute('fill', color);
+
+    // Optional end-cap (flat knob) on the far end (not facing gap)
+    const cap = document.createElementNS('http://www.w3.org/2000/svg','rect');
+    cap.setAttribute('x', 28);
+    cap.setAttribute('width', 24);
+    cap.setAttribute('fill', color);
+    if (orientation === 'top') {
+      cap.setAttribute('y', Math.max(0, height - 12));
+      cap.setAttribute('height', 12);
+    } else {
+      cap.setAttribute('y', 0);
+      cap.setAttribute('height', 12);
+    }
+
+    svg.appendChild(shaft);
+    svg.appendChild(tip);
+    svg.appendChild(cap);
+    return svg;
+  }
+
+  function spawnNeedlePair() {
+    const gapTop = Math.random() * 250 + 80;        // top edge of gap
+    const topH   = Math.max(40, gapTop);
+    const botH   = Math.max(40, WORLD_H - gapTop - GAP);
+
+    const visTop = makeNeedleSVG(topH, 'top');
+    const visBot = makeNeedleSVG(botH, 'bottom');
+
+    game.appendChild(visTop);
+    game.appendChild(visBot);
+
+    needles.push({
+      x: WORLD_W,
+      topH,
+      botH,
+      passed: false,
+      visTop,
+      visBottom: visBot
+    });
+  }
+
+  function updateNeedles() {
+    for (let i = needles.length - 1; i >= 0; i--) {
+      const n = needles[i];
+      n.x -= NEEDLE_SPEED;
+
+      const xpx = n.x + 'px';
+      n.visTop.style.left = xpx;
+      n.visBottom.style.left = xpx;
+
+      // Score when ball's center passes the pair center once
+      const ballCenterX = BALL_X + BALL_W / 2;
+      const pairCenterX = n.x + NEEDLE_W / 2;
+      if (!n.passed && ballCenterX > pairCenterX) {
+        n.passed = true;
+        score++;
+        scoreEl.textContent = score;
+      }
+
+      // Remove offscreen
+      if (n.x < -NEEDLE_W) {
+        n.visTop.remove();
+        n.visBottom.remove();
+        needles.splice(i, 1);
+      }
+    }
+  }
+
+  // Math collision against solid regions within the needle column
+  function collides() {
+    // Bounds
+    if (ballY <= 0 || ballY + BALL_H >= WORLD_H) return true;
+
+    const ballLeft = BALL_X;
+    const ballRight = BALL_X + BALL_W;
+    const ballTop = ballY;
+    const ballBottom = ballY + BALL_H;
+
+    for (const n of needles) {
+      const colLeft = n.x;
+      const colRight = n.x + NEEDLE_W;
+
+      // Horizontal overlap with needle column
+      if (ballRight <= colLeft || ballLeft >= colRight) continue;
+
+      // Solid regions:
+      // - Top needle occupies [0, n.topH]
+      // - Bottom needle occupies [WORLD_H - n.botH, WORLD_H]
+      const hitTop = ballTop < n.topH;
+      const hitBottom = ballBottom > (WORLD_H - n.botH);
+
+      if (hitTop || hitBottom) return true;
+    }
+    return false;
+  }
+
+  function loop() {
+    if (running) {
+      velocity += GRAVITY;
+      ballY += velocity;
+      placeBall();
+
+      // Spawn needles
+      spawnTimer++;
+      if (spawnTimer > SPAWN_FRAMES) {
+        spawnNeedlePair();
+        spawnTimer = 0;
+      }
+
+      updateNeedles();
+
+      if (collides()) {
+        running = false;
+        msgEl.textContent = 'Game Over! Click or tap to restart';
+        msgEl.style.display = 'block';
+      }
+    }
+    requestAnimationFrame(loop);
+  }
+
+  function onPress() {
+    if (!running) {
+      resetGame();
+      startGame();
+    }
+    flap();
+  }
+
+  game.addEventListener('click', onPress, { passive: true });
+  game.addEventListener('touchstart', onPress, { passive: true });
+
+  // Init
+  resetGame();
+  loop();
+</script>
+</body>
+</html>
+

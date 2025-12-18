@@ -1,0 +1,32 @@
+body{
+     background-color: bisque;
+     font-family:Cambria, Cochin, Georgia, Times, 'Times New Roman', serif
+}
+
+header{
+    
+    font-size: xx-large;
+    font-weight: bold;
+    color: white;
+    text-align: center;
+    margin: 200px
+    padding: 200px;
+    background-color: rgb(244, 119, 108);
+
+}
+
+li{ 
+    list-style-type: disc;
+}
+img{
+    float:right;
+    margin: 50px;
+    border: 40px;
+    width: 300px;
+    height: auto;
+}
+
+a href{
+    font-size: xx-large;
+}
+
